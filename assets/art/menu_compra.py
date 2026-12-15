@@ -1,224 +1,123 @@
-import shutil
-
 import WConio2 as W
 
-from assets.art.base import escrever
-from configs.config import ENTER
+from configs.config import MAX_CORINGAS
+from configs.rules.loja import comprar, vender, reroll, preco_do_item, linhas_do_item
+from assets.art.base import (limpar_tela, borda, moldura, caixa, ler_tecla, tamanho_tela, esperar_tela_caber,
+                             quebrar_texto, escrever_em)
+from assets.art.menu import menu_pausa
+from assets.art.menu_lateral import desenhar_menu_lateral, secoes_do_jogo
+from src.screens.tela import area_direita, desenhar_coringas, ajuda
 
-SETA_CIMA = 72          # códigos do WConio2.getch() (se preferir, mova estes dois para o config.py)
-SETA_BAIXO = 80
+# letras que compram os itens à venda (aparecem na borda de baixo de cada caixa).
+# Troque as letras como quiser: só não pode repetir nem usar W/S (são dos botões) ou números (vender)
+TECLAS_COMPRA = ["q", "e"]      # letra do item 1 e do item 2
 
-# letras que escolhem os itens à venda (aparecem na borda de baixo de cada caixa).
-# Troque as letras como quiser: só não pode repetir nem usar W/S (são das setas dos botões).
-TECLAS_COMPRA = {
-    "item":    ["q", "e"],      # letra do item 1 e do item 2
-    "voucher": ["r"],           # letra do voucher
-    "pacote":  ["f", "g"],      # letra do pacote 1 e do pacote 2
-}
+ALTURA_PAINEL = 17      # altura da moldura da loja
+ALTURA_BOTAO = 5        # altura de cada botão (Próxima Rodada / Reroll)
+ALTURA_ITEM = 11        # altura da caixa de cada item
+LARGURA_ITEM = 20
 
-
-def _validar_teclas(mapa):
-    """Confere TECLAS_COMPRA e devolve {letra: (acao, indice)} para consulta rápida."""
-    quantidade = {"item": 2, "voucher": 1, "pacote": 2}
-    for acao, n in quantidade.items():
-        if len(mapa.get(acao, [])) != n:
-            raise ValueError(f"TECLAS_COMPRA: '{acao}' precisa de {n} letra(s)")
-    letras = [l.lower() for lista in mapa.values() for l in lista]
-    if any(len(l) != 1 or not l.isalpha() for l in letras):
-        raise ValueError("TECLAS_COMPRA: use uma letra por opção")
-    if len(set(letras)) != len(letras):
-        raise ValueError("TECLAS_COMPRA: tem letra repetida")
-    if {"w", "s"} & set(letras):
-        raise ValueError("TECLAS_COMPRA: W e S são das setas (Próxima Rodada / Reroll)")
-    return {l.lower(): (acao, i) for acao, lista in mapa.items() for i, l in enumerate(lista)}
-
-
-LETRA_PARA_ACAO = _validar_teclas(TECLAS_COMPRA)
-
-ESPACO = 1              # espaço entre os dois botões empilhados (linhas)
-ESCALA_ALTURA = 0.58    # fatia da altura livre que a loja ocupa (o resto, em cima, fica para os coringas)
-ESCALA_LARGURA = 0.67   # fatia da largura livre que a loja ocupa (no original, ~2/3 da área ao lado do menu)
-ESCALA_CARTA = 0.6      # fatia da coluna ("slot") que cada caixa ocupa; o resto vira espaço entre as caixas
-FATIA_FILEIRA1 = 0.64   # parte da altura da loja que fica na fileira de cima (itens); o resto é voucher/pacotes
-MIN_CARTA = 16          # menor largura de uma caixa
-MIN_FOLGA = 2           # menor espaço entre duas caixas (colunas)
-MIN_LARGURA = 3 * (MIN_CARTA + MIN_FOLGA) + 4   # menor largura (colunas) em que a loja cabe
-MIN_ALTURA = 18         # menor altura (linhas) em que a loja cabe
-
-# dados de exemplo: troque pelos itens reais sorteados a cada visita
-LOJA_EXEMPLO = {
-    "reroll": 5,
-    "itens": [
-        {"nome": "Joker", "tipo": "Coringa", "preco": 4},
-        {"nome": "Mercúrio", "tipo": "Planeta", "preco": 3},
-    ],
-    "voucher": {"nome": "Excedente", "tipo": "Voucher", "preco": 10},
-    "pacotes": [
-        {"nome": "Pacote Coringa", "tipo": "Pacote", "preco": 4},
-        {"nome": "Pacote Arcano", "tipo": "Pacote", "preco": 4},
-    ],
-}
-
-# "selecionado" (só os botões são selecionáveis): 0 = Próxima Rodada, 1 = Reroll
+# "selecionado" (só os botões são selecionáveis com W/S): 0 = Próxima Rodada, 1 = Reroll
 # o resto é escolhido apertando a letra mostrada na borda de baixo da caixa (TECLAS_COMPRA)
 
 
-def caixa(x, y, w, h, linhas, cor=W.WHITE, preco=None, selecionado=False, tecla=None):
-    """Desenha uma caixa w x h em (x, y) com as linhas de texto centralizadas.
-    Se tiver preco, ele aparece no meio da borda de cima; se tiver tecla, no meio da de baixo.
-    Selecionada = fundo claro."""
-    interno = w - 2
-    if len(linhas) > h - 2:                 # caixa baixa demais: junta o texto numa linha só
-        linhas = [" ".join(linhas)]
-    topo = "─" * interno
-    if preco is not None:
-        topo = f" ${preco} ".center(interno, "─")
+def desenhar_loja(estado, selecionado, aviso):
+    """Desenha SÓ o painel da loja, encostado embaixo da área da direita."""
+    x, largura = area_direita()
+    _, altura = tamanho_tela()
+    y = altura - 2 - ALTURA_PAINEL              # o painel termina logo acima da linha de ajuda
+    moldura(x, y, largura, ALTURA_PAINEL)
 
-    W.textbackground(W.BLACK)
-    W.textcolor(cor)
-    W.gotoxy(x, y)
-    escrever("┌" + topo + "┐")
+    coluna = (largura - 4) // 3                 # o painel tem 3 colunas: botões, item 1 e item 2
+    def x_coluna(i, w):                         # x de uma caixa de largura w centralizada na coluna i
+        return x + 2 + i * coluna + (coluna - w) // 2
 
-    comeco = (h - 2 - len(linhas)) // 2         # linha onde o texto começa (centraliza na vertical)
-    for i in range(h - 2):
-        k = i - comeco
-        texto = linhas[k][:interno] if 0 <= k < len(linhas) else ""
-        W.gotoxy(x, y + 1 + i)
-        W.textbackground(W.BLACK)
-        W.textcolor(cor)
-        escrever("│")
-        if selecionado:
-            W.textbackground(W.LIGHTGRAY)
-            W.textcolor(W.BLACK)
-        escrever(texto.center(interno))
-        W.textbackground(W.BLACK)
-        W.textcolor(cor)
-        escrever("│")
-
-    W.gotoxy(x, y + h - 1)
-    base = "─" * interno
-    if tecla is not None:
-        base = f" [{tecla}] ".center(interno, "─")
-    escrever("└" + base + "┘")
-    W.textbackground(W.BLACK)
-    W.textcolor(W.LIGHTGRAY)
-
-
-def moldura(x, y, w, h):
-    """Moldura dupla da loja (limpa o interior com espaços)."""
-    W.textbackground(W.BLACK)
-    W.textcolor(W.LIGHTGRAY)
-    W.gotoxy(x, y)
-    escrever("╔" + "═" * (w - 2) + "╗")
-    for i in range(1, h - 1):
-        W.gotoxy(x, y + i)
-        escrever("║" + " " * (w - 2) + "║")
-    W.gotoxy(x, y + h - 1)
-    escrever("╚" + "═" * (w - 2) + "╝")
-
-
-def desenhar_loja(estado, x, y=2, loja=LOJA_EXEMPLO, selecionado=0):
-    """Desenha SÓ o painel da loja (sem menu lateral), encostado embaixo e centralizado na área livre.
-    O tamanho vem do tamanho do terminal (o painel é baixo e largo; os botões são mais largos que as cartas).
-    x = primeira coluna livre, logo depois do seu menu lateral (a loja se centraliza sozinha dali pra frente).
-    Devolve False (e pede para aumentar a janela) se o terminal for pequeno demais."""
-    cols, linhas = shutil.get_terminal_size()      # lê o tamanho NA HORA (a janela pode ter mudado)
-
-    w = cols - 2 - x            # largura livre (sem encostar na borda direita)
-    h = linhas - 1 - y          # altura livre (sem encostar na borda de baixo)
-
-    if w < MIN_LARGURA or h < MIN_ALTURA:
-        W.gotoxy(x, y)
-        escrever("Aumente a janela do terminal.".ljust(max(w, 0)))
-        return False
-
-    # --- altura: a loja ocupa uma fatia da altura livre, encostada embaixo ---
-    ph = min(h, max(MIN_ALTURA, int(h * ESCALA_ALTURA)))
-    y_painel = y + h - ph
-    gap_v = max(2, ph // 12)                        # espaço entre as duas fileiras
-    util = ph - 4 - gap_v                           # -4 = moldura + 1 linha de folga em cima e embaixo
-    h1 = max(7, min(round(util * FATIA_FILEIRA1), util - 5))   # fileira de cima (itens); a de baixo fica com pelo menos 5
-    h2 = util - h1                                  # fileira de baixo (voucher e pacotes)
-
-    # --- largura: o painel é largo; cartas ocupam parte do slot e os botões quase o slot inteiro ---
-    pw = min(w, max(MIN_LARGURA, int(w * ESCALA_LARGURA)))
-    xp = x + (w - pw) // 2                          # centraliza o painel na área livre
-    slot = (pw - 4) // 3                            # cada coluna ganha um "slot"; a caixa fica no meio dele
-    cw = max(MIN_CARTA, min(int(slot * ESCALA_CARTA), slot - MIN_FOLGA))   # largura das cartas
-    bw = slot - MIN_FOLGA                           # largura dos botões (mais largos que as cartas)
-
-    moldura(xp, y_painel, pw, ph)
-
-    larguras = [cw, cw, cw]
-    xs = [xp + 2 + i * slot + (slot - cw) // 2 for i in range(3)]
-    xb = xp + 2 + (slot - bw) // 2                  # x dos botões (primeira coluna)
-    y1 = y_painel + 2
-    y2 = y1 + h1 + gap_v
-
-    def cor_de(preco, cor):         # sem dinheiro suficiente = caixa cinza
+    def cor_de(preco, cor):                     # sem dinheiro suficiente = caixa cinza
         return cor if estado.dinheiro >= preco else W.DARKGRAY
 
-    # fileira 1: botões (empilhados) + 2 itens
-    hb1 = (h1 - ESPACO) // 2
-    hb2 = h1 - ESPACO - hb1
-    caixa(xb, y1, bw, hb1, ["Próxima", "Rodada"],
-          cor=W.LIGHTRED, selecionado=(selecionado == 0))
-    caixa(xb, y1 + hb1 + ESPACO, bw, hb2, ["Reroll", f"${loja['reroll']}"],
-          cor=cor_de(loja["reroll"], W.LIGHTGREEN), selecionado=(selecionado == 1))
-    for i, item in enumerate(loja["itens"]):
-        caixa(xs[1 + i], y1, larguras[1 + i], h1, [item["nome"], item["tipo"]],
-              cor=cor_de(item["preco"], W.WHITE), preco=item["preco"],
-              tecla=TECLAS_COMPRA["item"][i].upper())
+    # coluna 0: botões empilhados
+    largura_botao = coluna - 2
+    y1 = y + 2
+    caixa(x_coluna(0, largura_botao), y1, largura_botao, ALTURA_BOTAO, ["Próxima", "Rodada"],
+          W.LIGHTRED, selecionado=(selecionado == 0))
+    caixa(x_coluna(0, largura_botao), y1 + ALTURA_ITEM - ALTURA_BOTAO, largura_botao, ALTURA_BOTAO,
+          ["Reroll", f"${estado.loja['reroll']}"],
+          cor_de(estado.loja["reroll"], W.LIGHTGREEN), selecionado=(selecionado == 1))
 
-    # fileira 2: voucher + 2 pacotes
-    v = loja["voucher"]
-    caixa(xs[0], y2, larguras[0], h2, [v["nome"], v["tipo"]],
-          cor=cor_de(v["preco"], W.LIGHTCYAN), preco=v["preco"],
-          tecla=TECLAS_COMPRA["voucher"][0].upper())
-    for i, p in enumerate(loja["pacotes"]):
-        caixa(xs[1 + i], y2, larguras[1 + i], h2, [p["nome"], p["tipo"]],
-              cor=cor_de(p["preco"], W.LIGHTMAGENTA), preco=p["preco"],
-              tecla=TECLAS_COMPRA["pacote"][i].upper())
-    return True
-
-
-def preco_da_acao(loja, acao, indice):
-    """Quanto custa a ação escolhida (0 para Próxima Rodada)."""
-    if acao == "proxima":
-        return 0
-    if acao == "reroll":
-        return loja["reroll"]
-    if acao == "item":
-        return loja["itens"][indice]["preco"]
-    if acao == "voucher":
-        return loja["voucher"]["preco"]
-    return loja["pacotes"][indice]["preco"]
-
-
-def rodar_loja(estado, x, y=2, loja=LOJA_EXEMPLO):
-    """Loop da loja: espera tecla, atualiza e redesenha.
-    - W ou seta para cima = Próxima Rodada; S ou seta para baixo = Reroll; Enter confirma.
-    - As letras de TECLAS_COMPRA escolhem item, voucher e pacotes direto.
-    Devolve (acao, indice): ("proxima", 0), ("reroll", 0), ("item", 0 ou 1), ("voucher", 0), ("pacote", 0 ou 1).
-    Quem chama aplica o efeito (tirar dinheiro, sortear de novo...). Ações que o jogador não pode pagar são ignoradas."""
-    W.setcursortype(W._NOCURSOR)
-    selecionado = 0
-    while True:
-        desenhou = desenhar_loja(estado, x, y, loja, selecionado)
-        codigo, letra = W.getch()
-        letra = letra.lower() if letra else ""
-        if not desenhou:                    # terminal pequeno: espera o jogador aumentar a janela
+    # colunas 1 e 2: itens à venda
+    for i, item in enumerate(estado.loja["itens"]):
+        xi = x_coluna(1 + i, LARGURA_ITEM)
+        if item is None:
+            caixa(xi, y1, LARGURA_ITEM, ALTURA_ITEM, ["Comprado"], W.DARKGRAY)
             continue
+        nome, tipo, descricao = linhas_do_item(item, estado)
+        preco = preco_do_item(item)
+        cor_item = W.LIGHTCYAN if item["tipo"] == "planeta" else W.WHITE
+        linhas = (quebrar_texto(nome, LARGURA_ITEM - 2, 2) + ["", tipo, ""]
+                  + quebrar_texto(descricao, LARGURA_ITEM - 2, 4))
+        caixa(xi, y1, LARGURA_ITEM, ALTURA_ITEM, linhas, cor_de(preco, cor_item),
+              topo=f"${preco}", base=f"[{TECLAS_COMPRA[i].upper()}] comprar")
 
-        acao = None
-        if codigo == SETA_CIMA or letra == "w":
+    escrever_em(x + 1, y + ALTURA_PAINEL - 3, aviso[:largura - 2].center(largura - 2), W.YELLOW)  # mensagem dentro do painel
+
+
+def desenhar_partes(estado, selecionado, aviso, vendendo=None):    # o que muda a cada tecla (sem limpar a tela, pra não piscar)
+    blind = estado.blind()
+    titulo = [("LOJA", W.LIGHTGREEN), f"Próximo: {blind['nome']}", f"Meta: {blind['meta']} pontos"]
+    desenhar_menu_lateral(secoes_do_jogo(estado, titulo=titulo))
+    desenhar_coringas(estado, venda=True, destaque=vendendo)
+    desenhar_loja(estado, selecionado, aviso)
+
+
+def desenhar_tudo(estado, selecionado, aviso, vendendo=None):
+    esperar_tela_caber()
+    limpar_tela()
+    borda()
+    ajuda("[W/S+Enter] Botões  [Q/E] Comprar  [1-5] Vender  [ESC] Pausa")
+    desenhar_partes(estado, selecionado, aviso, vendendo)
+
+
+def rodar_loja(estado):
+    """Loop da loja: espera tecla, aplica a ação e redesenha.
+    - W ou seta para cima = Próxima Rodada; S ou seta para baixo = Reroll; Enter confirma.
+    - Q/E compram os itens; 1 a 5 vendem um coringa (pede confirmação).
+    Devolve "proxima" (ir pro próximo blind) ou "sair" (salvar e voltar ao menu)."""
+    selecionado = 0
+    aviso = ""
+    vendendo = None             # coringa esperando a confirmação da venda
+    tamanho = None
+    while True:
+        if tamanho != tamanho_tela():               # primeira vez (ou a janela mudou de tamanho): desenha tudo
+            desenhar_tudo(estado, selecionado, aviso, vendendo)
+            tamanho = tamanho_tela()
+        else:
+            desenhar_partes(estado, selecionado, aviso, vendendo)
+        tecla = ler_tecla()
+        aviso = ""
+
+        if vendendo is not None:                    # a tecla anterior pediu pra vender: Enter confirma, outra cancela
+            if tecla == "enter":
+                aviso = vender(estado, estado.coringas.index(vendendo))
+            else:
+                aviso = "Venda cancelada."
+            vendendo = None
+
+        elif tecla in ("cima", "w"):
             selecionado = 0
-        elif codigo == SETA_BAIXO or letra == "s":
+        elif tecla in ("baixo", "s"):
             selecionado = 1
-        elif codigo == ENTER:
-            acao = ("proxima", 0) if selecionado == 0 else ("reroll", 0)
-        elif letra in LETRA_PARA_ACAO:
-            acao = LETRA_PARA_ACAO[letra]
-
-        if acao and estado.dinheiro >= preco_da_acao(loja, *acao):
-            return acao
+        elif tecla == "enter":
+            if selecionado == 0:
+                return "proxima"
+            aviso = reroll(estado)
+        elif tecla in TECLAS_COMPRA:
+            aviso = comprar(estado, TECLAS_COMPRA.index(tecla))
+        elif len(tecla) == 1 and tecla.isdigit() and 1 <= int(tecla) <= MAX_CORINGAS:
+            i = int(tecla) - 1
+            if i < len(estado.coringas):
+                vendendo = estado.coringas[i]
+                aviso = f"Vender {vendendo.nome} por ${vendendo.preco_venda()}?  [Enter] sim  [outra tecla] não"
+        elif tecla == "esc":
+            if menu_pausa() == 1:
+                return "sair"
+            tamanho = None
