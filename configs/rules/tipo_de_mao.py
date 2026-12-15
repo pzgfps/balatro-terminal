@@ -2,7 +2,7 @@ from collections import Counter
 
 from configs.config import VALORES
 
-MAOS = {                                   #um dicionario que é acessado pelo nome da jogada e devolve o número de fichas e o mult que ela pontua
+MAOS = {                                   #um dicionario que é acessado pelo nome da jogada e devolve o número de fichas e o mult que ela pontua (no nível 1)
     "Carta Alta":     (5, 1),
     "Par":            (10, 2),
     "Dois Pares":     (20, 2),
@@ -15,14 +15,45 @@ MAOS = {                                   #um dicionario que é acessado pelo n
     "Royal Flush":    (100, 8)
 }
 
-def identificar_valores(cartas, fichas):
-    for carta in cartas: 
-        if carta.valor == "J" or carta.valor == "Q" or carta.valor == "K" or carta.valor == "A":
-            fichas += 10
-        else:
-            fichas += int(carta.valor)
-    return fichas
+AUMENTO_POR_NIVEL = {                      # quanto cada mão ganha (fichas, mult) a cada nível que sobe com um Planeta
+    "Carta Alta":     (10, 1),
+    "Par":            (15, 1),
+    "Dois Pares":     (20, 1),
+    "Trinca":         (20, 2),
+    "Sequência":      (30, 3),
+    "Flush":          (15, 2),
+    "Full House":     (25, 2),
+    "Quadra":         (30, 3),
+    "Straight Flush": (40, 4),
+    "Royal Flush":    (40, 4)
+}
 
+# mãos que têm nível próprio (o Royal Flush é só um Straight Flush com as cartas mais altas, então usa o nível dele)
+MAOS_COM_NIVEL = [nome for nome in MAOS if nome != "Royal Flush"]
+
+
+def mao_do_nivel(nome):         # devolve de qual mão o nível deve ser lido
+    if nome == "Royal Flush":
+        return "Straight Flush"
+    return nome
+
+def fichas_e_mult(nome, nivel):     # fichas e mult de uma mão já contando o nível dela
+    fichas, mult = MAOS[nome]
+    mais_fichas, mais_mult = AUMENTO_POR_NIVEL[nome]
+    return fichas + mais_fichas * (nivel - 1), mult + mais_mult * (nivel - 1)
+
+
+# ---------------------------------------------- Fichas de cada carta ----------------------------------------------#
+
+def fichas_da_carta(carta):     # 2 a 10 valem o próprio número, J, Q e K valem 10 e o Ás vale 11
+    if carta.valor == "A":
+        return 11
+    if carta.valor in ("J", "Q", "K"):
+        return 10
+    return int(carta.valor)
+
+
+# ---------------------------------------------- Identificar a mão ------------------------------------------------#
 # cada funcao is_ confere se as cartas formam EXATAMENTE aquela mao (ex: um Full House nao conta como Par nem como Trinca)
 
 def contar_repeticoes(cartas):      # conta quantas vezes cada valor aparece nas cartas e devolve so as quantidades
@@ -57,18 +88,18 @@ def is_flush(cartas):
     for carta in cartas:
         if carta.naipe != naipe:
           return False
-    return True 
+    return True
 
 def is_sequencia(cartas):
     if len(cartas) != 5:      #uma sequencia deve ter 5 cartas
       return False
-    
+
     posicoes = []           #criando uma lista das cartas ordenadas
     for carta in cartas:
         posicoes.append(VALORES.index(carta.valor))   #retorna o indice da carta
-    posicoes.sort() 
+    posicoes.sort()
 
-    if posicoes == [0, 1, 2, 3, 12]:
+    if posicoes == [0, 1, 2, 3, 12]:        # A-2-3-4-5 (o Ás contando como 1)
         return True
 
     for i in range(1, 5):
@@ -109,3 +140,31 @@ def identificar_mao(cartas):    # recebe as cartas jogadas e devolve o NOME da m
     if is_par(cartas):
         return "Par"
     return "Carta Alta"         # se nenhuma das de cima deu certo, sobrou a Carta Alta (por isso ela nao precisa de uma funcao is_)
+
+
+# ------------------------------------------ Quais cartas pontuam -------------------------------------------------#
+
+def cartas_que_pontuam(cartas, nome):   # só as cartas que FORMAM a mão somam fichas (ex: no Par K-K-3-7-9 só os dois K pontuam)
+    if nome in ("Sequência", "Flush", "Full House", "Straight Flush", "Royal Flush"):
+        return list(cartas)                                     # essas mãos usam as 5 cartas
+    if nome == "Carta Alta":
+        maior = max(cartas, key=lambda carta: VALORES.index(carta.valor))
+        return [maior]                                          # só a carta mais alta pontua
+    contagem = Counter(carta.valor for carta in cartas)
+    return [carta for carta in cartas if contagem[carta.valor] >= 2]    # Par, Dois Pares, Trinca e Quadra: só as cartas repetidas
+
+
+# --------------------------------- "A mão TEM um Par?" (usado pelos coringas) ------------------------------------#
+# diferente das is_, aqui uma mão maior também conta (ex: um Full House TEM uma Trinca e TEM um Par)
+
+def contem_par(cartas):
+    return max(contar_repeticoes(cartas), default=0) >= 2
+
+def contem_trinca(cartas):
+    return max(contar_repeticoes(cartas), default=0) >= 3
+
+def contem_sequencia(cartas):
+    return is_sequencia(cartas)
+
+def contem_flush(cartas):
+    return is_flush(cartas)
