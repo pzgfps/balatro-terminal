@@ -1,18 +1,16 @@
 import WConio2 as W
-from configs.config import LARGURA_BORDA
-from assets.art.base import escrever
+from assets.art.base import escrever, tamanho_tela
 
 # ----------------------------------------------------Desenhar Logo-------------------------------------------------------------#
 
 def desenhar_logo():            # funcao pra desenhar a logo
     largura_logo = len(LOGO_BALATRO[0]) # mede o tamanho da primeira linha da logo, pois
                                         # todas as linhas tem o mesmo tamanho
-    x = (LARGURA_BORDA - largura_logo) // 2 + 1       # ela pega a largura da borda
+    x = (tamanho_tela()[0] - largura_logo) // 2 + 1   # centraliza na largura atual da tela
     y = 3
     for i, texto in enumerate(LOGO_BALATRO):
         W.gotoxy(x, y + i)
         escrever(texto)
-# -----------------------------------------------------------------------------------------------------------------------------#
 
 # -----------------------------------------------------------------------------------------------------------------------------#
 
